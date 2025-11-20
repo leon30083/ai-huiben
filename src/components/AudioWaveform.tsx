@@ -17,6 +17,9 @@ export default function AudioWaveform() {
   const playing = useStore((s) => s.playing)
   const setDuration = useStore((s) => s.setDuration)
   const updateNodeTime = useStore((s) => s.updateNodeTime)
+  const seekTrigger = useStore((s) => s.seekTrigger)
+  const externalTime = useStore((s) => s.currentTime)
+  const getState = useStore
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -38,9 +41,33 @@ export default function AudioWaveform() {
     ws.load(audioUrl || '/audio.mp3')
     ws.on('ready', () => {
       setDuration(ws.getDuration())
+      try {
+        const ctx = (ws as any).getAudioContext?.()
+        if (ctx && ctx.state === 'suspended') ctx.resume()
+      } catch {}
+      ws.setVolume(1)
     })
     ws.on('timeupdate', (t) => {
       setCurrentTime(t)
+      const s = getState.getState()
+      if (s.playbackMode === 'segment' && s.selectedNodeId) {
+        const node = s.timeline.nodes.find((n) => n.id === s.selectedNodeId)
+        if (node && t >= node.end - 0.01) {
+          ws.pause()
+          setPlaying(false)
+        }
+      }
+    })
+    ws.on('audioprocess', () => {
+      const s = getState.getState()
+      if (s.playbackMode === 'segment' && s.selectedNodeId) {
+        const node = s.timeline.nodes.find((n) => n.id === s.selectedNodeId)
+        const ct = ws.getCurrentTime()
+        if (node && ct >= node.end) {
+          ws.pause()
+          setPlaying(false)
+        }
+      }
     })
 
     regions.on('region-clicked', (region) => {
@@ -61,8 +88,31 @@ export default function AudioWaveform() {
   }, [])
 
   useEffect(() => {
+    const handler = (e: Event) => {
+      const ce = e as CustomEvent<{ id: string }>
+      const ws = wsRef.current
+      if (!ws) return
+      const s = getState.getState()
+      const node = s.timeline.nodes.find((n) => n.id === ce.detail.id)
+      if (!node) return
+      try {
+        const ctx = (ws as any).getAudioContext?.()
+        if (ctx && ctx.state === 'suspended') ctx.resume()
+      } catch {}
+      const regions = regionsRef.current
+      const r = regions?.getRegions().find((rg: any) => rg.id === node.id)
+      if (r && typeof r.play === 'function') r.play()
+      else { ws.stop(); ws.play(node.start, node.end) }
+    }
+    window.addEventListener('play-segment', handler as EventListener)
+    return () => window.removeEventListener('play-segment', handler as EventListener)
+  }, [])
+
+  useEffect(() => {
     const ws = wsRef.current
     if (!ws) return
+    const s = getState.getState()
+    if (s.playbackMode === 'segment') return
     if (playing) ws.play()
     else ws.pause()
   }, [playing])
@@ -81,4 +131,26 @@ export default function AudioWaveform() {
   }, [nodes, selectedId])
 
   return <div ref={containerRef} className="rounded-lg border border-gray-800" />
+
+  // external seek effect: trigger only via seekTrigger to avoid loops
+  useEffect(() => {
+    const ws = wsRef.current
+    if (!ws) return
+    const s = getState.getState()
+    const node = s.selectedNodeId ? s.timeline.nodes.find((n) => n.id === s.selectedNodeId) : undefined
+    if (s.playbackMode === 'segment' && node) {
+      const regions = regionsRef.current
+      const r = regions?.getRegions().find((rg: any) => rg.id === node.id)
+      try {
+        const ctx = (ws as any).getAudioContext?.()
+        if (ctx && ctx.state === 'suspended') ctx.resume()
+      } catch {}
+      if (r && typeof r.play === 'function') r.play()
+      else { ws.stop(); ws.play(node.start, node.end) }
+    } else {
+      ws.pause()
+      ws.setTime(externalTime)
+      if (s.playing) ws.play()
+    }
+  }, [seekTrigger])
 }

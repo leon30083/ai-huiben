@@ -9,9 +9,27 @@ export type SyncNode = {
   zh: string
   visualState?: {
     imageUrl?: string
-    startView: { x: number; y: number; width: number; height: number }
-    endView: { x: number; y: number; width: number; height: number }
+    camera: {
+      start: { x: number; y: number; width: number; height: number }
+      end: { x: number; y: number; width: number; height: number }
+    }
+    interactiveHotspots?: {
+      id: string
+      rect: { x: number; y: number; width: number; height: number }
+      action: 'playSound' | 'showHint'
+      content: string
+    }[]
   }
+  interaction?: InteractionData
+}
+
+export type InteractionType = 'NONE' | 'CHOICE' | 'SENTENCE_BUILD' | 'FILL_BLANK'
+
+export type InteractionData = {
+  type: InteractionType
+  question?: string
+  options?: { id: string; text?: string; image?: string; isCorrect: boolean }[]
+  correctOrder?: string[]
 }
 
 export type Timeline = {
@@ -23,18 +41,35 @@ export type Timeline = {
 type Store = {
   timeline: Timeline
   currentTime: number
+  seekVersion: number
+  seekTrigger: number
   playing: boolean
+  playbackMode: 'linear' | 'segment'
   previewMode: boolean
   selectedNodeId?: string
+  selectedHotspotId?: string
   setPlaying: (p: boolean) => void
+  setPlaybackMode: (m: 'linear' | 'segment') => void
   setCurrentTime: (t: number) => void
   selectNode: (id?: string) => void
+  jumpToNode: (id: string) => void
   setTimeline: (tl: Timeline) => void
   loadDemoData: () => Promise<void>
   setDuration: (d: number) => void
   updateNodeTime: (id: string, start: number, end: number) => void
   setNodeVisualState: (id: string, vs: NonNullable<SyncNode['visualState']>) => void
   updateVisualRect: (id: string, which: 'start' | 'end', rect: { x: number; y: number; width: number; height: number }) => void
+  addHotspot: (id: string) => void
+  updateHotspotRect: (nodeId: string, hotspotId: string, rect: { x: number; y: number; width: number; height: number }) => void
+  updateHotspotProps: (nodeId: string, hotspotId: string, action: 'playSound' | 'showHint', content: string) => void
+  selectHotspot: (id?: string) => void
+  setInteractionType: (nodeId: string, type: InteractionType) => void
+  setInteractionQuestion: (nodeId: string, q: string) => void
+  addInteractionOption: (nodeId: string) => void
+  updateInteractionOption: (nodeId: string, optionId: string, patch: { text?: string; image?: string }) => void
+  removeInteractionOption: (nodeId: string, optionId: string) => void
+  setOptionCorrect: (nodeId: string, optionId: string) => void
+  buildSentenceInteraction: (nodeId: string, sentence: string, distractors: string[]) => void
   setPreviewMode: (v: boolean) => void
   exportJSON: () => string
 }
@@ -48,16 +83,26 @@ const initialTimeline: Timeline = {
 export const useStore = create<Store>((set, get) => ({
   timeline: initialTimeline,
   currentTime: 0,
+  seekVersion: 0,
+  seekTrigger: 0,
   playing: false,
+  playbackMode: 'linear',
   previewMode: false,
   selectedNodeId: 'n1',
-  setPlaying: (p) => set({ playing: p }),
+  selectedHotspotId: undefined,
+  setPlaying: (p) => set({ playing: p, playbackMode: 'linear' }),
+  setPlaybackMode: (m) => set({ playbackMode: m }),
   setCurrentTime: (t) => {
     const duration = get().timeline.duration
     const clamped = Math.max(0, Math.min(duration, t))
     set({ currentTime: clamped })
   },
   selectNode: (id) => set({ selectedNodeId: id }),
+  jumpToNode: (id) => set((s) => {
+    const n = s.timeline.nodes.find((x) => x.id === id)
+    if (!n) return {}
+    return { currentTime: n.start, playing: true, selectedNodeId: id, seekTrigger: s.seekTrigger + 1, playbackMode: 'segment' }
+  }),
   setTimeline: (tl) => set({ timeline: tl }),
   loadDemoData: async () => {
     try {
@@ -98,17 +143,21 @@ export const useStore = create<Store>((set, get) => ({
         zh: r.zh,
         visualState: {
           imageUrl: `/${r.idx + 1}.jpg`,
-          startView: { x: 80, y: 60, width: 240, height: 160 },
-          endView: { x: 60, y: 40, width: 280, height: 180 }
-        }
+          camera: {
+            start: { x: 80, y: 60, width: 240, height: 160 },
+            end: { x: 60, y: 40, width: 280, height: 180 }
+          },
+          interactiveHotspots: []
+        },
+        interaction: { type: 'NONE' }
       }))
       set({ timeline: { duration: baseDuration, audioUrl: '/audio.mp3', nodes }, currentTime: 0 })
     } catch {
       const baseDuration = 10
       const piece = 5
       const nodes: SyncNode[] = [
-        { id: '1', start: 0, end: piece, en: 'Hi, darling! Look at this tiny little friend.', zh: '嗨，宝贝！快看这个小小的朋友。', visualState: { imageUrl: '/1.jpg', startView: { x: 80, y: 60, width: 240, height: 160 }, endView: { x: 60, y: 40, width: 280, height: 180 } } },
-        { id: '2', start: piece, end: baseDuration, en: 'Its name is the elephant shrew.', zh: '它的名字叫作象鼩。', visualState: { imageUrl: '/2.jpg', startView: { x: 80, y: 60, width: 240, height: 160 }, endView: { x: 60, y: 40, width: 280, height: 180 } } }
+        { id: '1', start: 0, end: piece, en: 'Hi, darling! Look at this tiny little friend.', zh: '嗨，宝贝！快看这个小小的朋友。', visualState: { imageUrl: '/1.jpg', camera: { start: { x: 80, y: 60, width: 240, height: 160 }, end: { x: 60, y: 40, width: 280, height: 180 } }, interactiveHotspots: [] }, interaction: { type: 'NONE' } },
+        { id: '2', start: piece, end: baseDuration, en: 'Its name is the elephant shrew.', zh: '它的名字叫作象鼩。', visualState: { imageUrl: '/2.jpg', camera: { start: { x: 80, y: 60, width: 240, height: 160 }, end: { x: 60, y: 40, width: 280, height: 180 } }, interactiveHotspots: [] }, interaction: { type: 'NONE' } }
       ]
       set({ timeline: { duration: baseDuration, audioUrl: '/audio.mp3', nodes }, currentTime: 0 })
     }
@@ -131,12 +180,133 @@ export const useStore = create<Store>((set, get) => ({
       ...s.timeline,
       nodes: s.timeline.nodes.map((n) => {
         if (n.id !== id) return n
-        const vs = n.visualState || { startView: rect, endView: rect }
-        const next = which === 'start' ? { ...vs, startView: rect } : { ...vs, endView: rect }
-        return { ...n, visualState: next }
+        const vs = n.visualState || { camera: { start: rect, end: rect } }
+        const nextCam = which === 'start' ? { ...vs.camera, start: rect } : { ...vs.camera, end: rect }
+        return { ...n, visualState: { ...vs, camera: nextCam } }
+      })
+    }
+  })),
+  addHotspot: (id) => set((s) => {
+    const newId = `h${Date.now()}`
+    return {
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== id) return n
+        const vs = n.visualState || { camera: { start: rect0(), end: rect0() } }
+        const list = vs.interactiveHotspots || []
+        const centerRect = { x:  (800 - 160) / 2, y: (500 - 100) / 2, width:160, height:100 }
+        const nextList = [...list, { id: newId, rect: centerRect, action: 'showHint', content: '' }]
+        return { ...n, visualState: { ...vs, interactiveHotspots: nextList } }
+      })
+    },
+    selectedHotspotId: newId
+  }
+  }),
+  selectHotspot: (id) => set({ selectedHotspotId: id }),
+  updateHotspotRect: (nodeId, hotspotId, rect) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const vs = n.visualState
+        if (!vs) return n
+        const list = vs.interactiveHotspots || []
+        const nextList = list.map((h) => (h.id === hotspotId ? { ...h, rect } : h))
+        return { ...n, visualState: { ...vs, interactiveHotspots: nextList } }
+      })
+    }
+  })),
+  updateHotspotProps: (nodeId, hotspotId, action, content) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const vs = n.visualState
+        if (!vs) return n
+        const list = vs.interactiveHotspots || []
+        const nextList = list.map((h) => (h.id === hotspotId ? { ...h, action, content } : h))
+        return { ...n, visualState: { ...vs, interactiveHotspots: nextList } }
+      })
+    }
+  })),
+  setInteractionType: (nodeId, type) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => (n.id === nodeId ? { ...n, interaction: { type } } : n))
+    }
+  })),
+  setInteractionQuestion: (nodeId, q) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => (n.id === nodeId ? { ...n, interaction: { ...(n.interaction || { type: 'NONE' }), question: q } } : n))
+    }
+  })),
+  addInteractionOption: (nodeId) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const inter = n.interaction || { type: 'CHOICE' }
+        const list = inter.options || []
+        if (list.length >= 4) return n
+        const opt = { id: `o${Date.now()}`, text: '', image: '', isCorrect: list.length === 0 }
+        return { ...n, interaction: { ...inter, type: 'CHOICE', options: [...list, opt] } }
+      })
+    }
+  })),
+  updateInteractionOption: (nodeId, optionId, patch) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const inter = n.interaction
+        if (!inter) return n
+        const list = inter.options || []
+        const next = list.map((o) => (o.id === optionId ? { ...o, ...patch } : o))
+        return { ...n, interaction: { ...inter, options: next } }
+      })
+    }
+  })),
+  removeInteractionOption: (nodeId, optionId) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const inter = n.interaction
+        if (!inter) return n
+        const list = (inter.options || []).filter((o) => o.id !== optionId)
+        return { ...n, interaction: { ...inter, options: list } }
+      })
+    }
+  })),
+  setOptionCorrect: (nodeId, optionId) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const inter = n.interaction
+        if (!inter) return n
+        const list = (inter.options || []).map((o) => ({ ...o, isCorrect: o.id === optionId }))
+        return { ...n, interaction: { ...inter, options: list } }
+      })
+    }
+  })),
+  buildSentenceInteraction: (nodeId, sentence, distractors) => set((s) => ({
+    timeline: {
+      ...s.timeline,
+      nodes: s.timeline.nodes.map((n) => {
+        if (n.id !== nodeId) return n
+        const tokens = sentence.split(/\s+/).filter(Boolean)
+        const opts = tokens.map((t, i) => ({ id: `w${i + 1}`, text: t, isCorrect: true }))
+        const dis = (distractors || []).filter(Boolean).map((t, i) => ({ id: `d${i + 1}`, text: t, isCorrect: false }))
+        const correctOrder = opts.map((o) => o.id)
+        return { ...n, interaction: { type: 'SENTENCE_BUILD', question: sentence, options: [...opts, ...dis], correctOrder } }
       })
     }
   })),
   setPreviewMode: (v) => set({ previewMode: v }),
   exportJSON: () => JSON.stringify({ timeline: get().timeline }, null, 2)
 }))
+
+function rect0() { return { x: 0, y: 0, width: 100, height: 60 } }

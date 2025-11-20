@@ -50,7 +50,7 @@ function WaveformBar() {
 export default function ScriptWaveformPanel() {
   const nodes = useStore((s) => s.timeline.nodes)
   const selectedId = useStore((s) => s.selectedNodeId)
-  const selectNode = useStore((s) => s.selectNode)
+  const jumpToNode = useStore((s) => s.jumpToNode)
   const currentTime = useStore((s) => s.currentTime)
 
   return (
@@ -67,10 +67,13 @@ export default function ScriptWaveformPanel() {
             return (
               <li key={n.id}>
                 <button
-                  onClick={() => selectNode(n.id)}
+                  onClick={() => {
+                    jumpToNode(n.id)
+                    window.dispatchEvent(new CustomEvent('play-segment', { detail: { id: n.id } }))
+                  }}
                   className={twMerge(
                     clsx(
-                      'w-full text-left rounded-lg px-3 py-2 border transition',
+                      'w-full text-left rounded-lg px-3 py-2 border transition cursor-pointer hover:bg-emerald-700/20',
                       active ? 'border-brand-500 bg-brand-500/10' : 'border-gray-800 bg-gray-900',
                       playing ? 'ring-2 ring-brand-400/50' : ''
                     )
