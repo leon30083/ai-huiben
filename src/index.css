@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+.glass {
+  @apply bg-gray-900/70 backdrop-blur-sm border border-gray-800;
+}
+
+.panel {
+  @apply rounded-xl glass;
+}
